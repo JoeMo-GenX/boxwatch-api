@@ -1,0 +1,3241 @@
+openapi: 3.1.0
+info:
+  title: BoxWatch API
+  version: 1.0.0
+  description: 'REST API for BoxWatch server monitoring. All endpoints require authentication via an API key (Bearer token) or a JWT obtained from /auth/login. Rate limit is 60 requests per minute per credential; exceeding it returns 429.
+
+    '
+  contact:
+    email: watcher@boxwatch.app
+servers:
+- url: https://api.boxwatch.app/v1
+security:
+- apiKey: []
+- jwt: []
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: 'Full-scope API key (prefix bw_) sent as Authorization: Bearer <key>. Alternatively, pass the same key in the X-API-Key header.
+
+        '
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Alternative to Bearer auth. Send the bw_ key in the X-API-Key header.
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived JWT returned by POST /auth/login.
+  schemas:
+    Error:
+      type: object
+      description: 'Structured error shape used by auth, devices, and rate-limit responses. Some legacy endpoints may still return { "error": "<string>" } instead of the nested code/message form.
+
+        '
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: not_found
+            message:
+              type: string
+              example: Resource not found
+          required:
+          - code
+          - message
+      required:
+      - error
+    Timestamp:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+    ServerMetrics:
+      type: object
+      properties:
+        cpu:
+          type: number
+          format: float
+          description: CPU usage percent.
+        memory:
+          type: number
+          format: float
+          description: Memory usage percent.
+        disk:
+          type: number
+          format: float
+          description: Primary disk usage percent.
+        disk_mnt:
+          type: number
+          format: float
+          nullable: true
+          description: Secondary mount usage percent (only present when a separate mount exists).
+        load_1m:
+          type: number
+          format: float
+        load_5m:
+          type: number
+          format: float
+        load_15m:
+          type: number
+          format: float
+        uptime:
+          type: integer
+          description: System uptime in seconds.
+    DiskProjection:
+      type: object
+      description: Projected days until disk is full based on recent growth rate.
+      properties:
+        days_until_full:
+          type: number
+          nullable: true
+        growth_rate_per_day:
+          type: number
+          nullable: true
+    Server:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          nullable: true
+        hostname:
+          type: string
+        ip:
+          type: string
+          nullable: true
+        os:
+          type: string
+          nullable: true
+        status:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+        last_seen:
+          type: string
+          format: date-time
+          nullable: true
+        enabled_metrics:
+          type: object
+          description: Map of metric keys to boolean flags controlling which metrics the agent reports.
+        group_id:
+          type: integer
+          nullable: true
+        group_name:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    ServerListItem:
+      allOf:
+      - $ref: '#/components/schemas/Server'
+      - type: object
+        properties:
+          uptime_30d:
+            type: number
+            format: float
+            description: 30-day uptime percentage (0-100).
+          metrics:
+            type: object
+            properties:
+              cpu_usage:
+                type: number
+                format: float
+                nullable: true
+              memory_usage:
+                type: number
+                format: float
+                nullable: true
+              disk_usage:
+                type: number
+                format: float
+                nullable: true
+              disk_mnt_usage:
+                type: number
+                format: float
+                nullable: true
+    ServerDetail:
+      allOf:
+      - $ref: '#/components/schemas/Server'
+      - type: object
+        properties:
+          metrics:
+            $ref: '#/components/schemas/ServerMetrics'
+          disk_projection:
+            $ref: '#/components/schemas/DiskProjection'
+          uptime:
+            type: object
+            properties:
+              h24:
+                type: number
+                format: float
+              d7:
+                type: number
+                format: float
+              d30:
+                type: number
+                format: float
+              d90:
+                type: number
+                format: float
+    MetricHistoryPoint:
+      type: object
+      properties:
+        cpu:
+          type: number
+          nullable: true
+        memory:
+          type: number
+          nullable: true
+        disk:
+          type: number
+          nullable: true
+        disk_mnt:
+          type: number
+          nullable: true
+        load:
+          type: number
+          nullable: true
+        network_in:
+          type: integer
+          nullable: true
+          description: Bytes per second inbound.
+        network_out:
+          type: integer
+          nullable: true
+          description: Bytes per second outbound.
+        timestamp:
+          type: string
+          format: date-time
+    CompareDataPoint:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        value:
+          type: number
+    CompareServerResult:
+      type: object
+      properties:
+        id:
+          type: integer
+        hostname:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompareDataPoint'
+    Process:
+      type: object
+      properties:
+        id:
+          type: integer
+        server_id:
+          type: integer
+        user_id:
+          type: integer
+        process_name:
+          type: string
+        enabled:
+          type: integer
+          description: 1 = enabled, 0 = disabled.
+        alert_on_down:
+          type: integer
+        alert_on_restart:
+          type: integer
+        alert_on_cpu:
+          type: integer
+        alert_on_memory:
+          type: integer
+        cpu_threshold_pct:
+          type: number
+          format: float
+        memory_threshold_pct:
+          type: number
+          format: float
+        last_count:
+          type: integer
+          nullable: true
+          description: Number of running processes seen in last sample.
+        last_sample_at:
+          type: string
+          format: date-time
+          nullable: true
+        alerted_state:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum:
+          - up
+          - down
+          - pending
+          - paused
+          - alerting
+          description: Computed field.
+        created_at:
+          type: string
+          format: date-time
+    Alert:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        server_id:
+          type: integer
+          nullable: true
+        alert_type:
+          type: string
+          enum:
+          - server_offline
+          - cpu_high
+          - memory_high
+          - disk_high
+        threshold:
+          type: number
+          nullable: true
+          description: Percentage threshold (1-100). Not used for server_offline alerts.
+        enabled:
+          type: boolean
+        server_name:
+          type: string
+          nullable: true
+        hostname:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    AlertHistoryEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        server_id:
+          type: integer
+          nullable: true
+        alert_type:
+          type: string
+        message:
+          type: string
+          nullable: true
+        sent_at:
+          type: string
+          format: date-time
+        server_name:
+          type: string
+          nullable: true
+        hostname:
+          type: string
+          nullable: true
+    CronCheck:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        server_id:
+          type: integer
+          nullable: true
+        name:
+          type: string
+        slug:
+          type: string
+          description: UUID used to build ping URLs.
+        interval_seconds:
+          type: integer
+          description: Expected ping interval in seconds (60-7776000).
+        grace_seconds:
+          type: integer
+          description: Extra seconds allowed before marking as missed.
+        max_duration_seconds:
+          type: integer
+          nullable: true
+          description: Max allowed run duration before alerting as stuck.
+        enabled:
+          type: integer
+        alert_on_missed:
+          type: integer
+        alert_on_fail:
+          type: integer
+        alert_on_stuck:
+          type: integer
+        alert_on_long:
+          type: integer
+        last_pinged_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          nullable: true
+        server_hostname:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    CronPingUrls:
+      type: object
+      properties:
+        success:
+          type: string
+          format: uri
+          example: https://api.boxwatch.app/ping/uuid-here
+        start:
+          type: string
+          format: uri
+          example: https://api.boxwatch.app/ping/uuid-here/start
+        fail:
+          type: string
+          format: uri
+          example: https://api.boxwatch.app/ping/uuid-here/fail
+    CronPing:
+      type: object
+      properties:
+        id:
+          type: integer
+        check_id:
+          type: integer
+        received_at:
+          type: string
+          format: date-time
+        kind:
+          type: string
+          description: start, success, or fail
+        duration_seconds:
+          type: number
+          nullable: true
+        exit_code:
+          type: integer
+          nullable: true
+        body:
+          type: string
+          nullable: true
+    UptimeCheck:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        name:
+          type: string
+        check_type:
+          type: string
+          enum:
+          - http
+          - tcp
+          - tls_expiry
+        target:
+          type: string
+          description: URL for http checks; host:port for tcp and tls_expiry.
+        enabled:
+          type: integer
+        expected_status_codes:
+          type: string
+          nullable: true
+          description: Comma-separated codes or ranges, e.g. "200,201,204" or "200-299".
+        max_latency_ms:
+          type: integer
+          nullable: true
+        body_contains:
+          type: string
+          nullable: true
+        follow_redirects:
+          type: integer
+        tls_warn_days_before_expiry:
+          type: integer
+        timeout_seconds:
+          type: integer
+        alert_on_down:
+          type: integer
+        alert_on_recovery:
+          type: integer
+        alert_on_cert_expiry:
+          type: integer
+        last_status:
+          type: string
+          nullable: true
+        last_checked_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          description: Computed from enabled and last_status.
+        created_at:
+          type: string
+          format: date-time
+    ProbeServer:
+      type: object
+      properties:
+        id:
+          type: integer
+        hostname:
+          type: string
+    ProbeLatest:
+      type: object
+      properties:
+        server_id:
+          type: integer
+        hostname:
+          type: string
+        executed_at:
+          type: string
+          format: date-time
+          nullable: true
+        ok:
+          type: boolean
+          nullable: true
+        status_code:
+          type: integer
+          nullable: true
+        latency_ms:
+          type: integer
+          nullable: true
+        error_kind:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+    StatusPage:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+          description: URL-friendly identifier (lowercase letters, numbers, hyphens).
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        logo_url:
+          type: string
+          nullable: true
+        servers:
+          type: array
+          items:
+            type: integer
+          description: Array of server IDs to display.
+        theme:
+          type: string
+          default: dark
+        custom_domain:
+          type: string
+          nullable: true
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    Incident:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status_page_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        status:
+          type: string
+          enum:
+          - investigating
+          - identified
+          - monitoring
+          - resolved
+        severity:
+          type: string
+          enum:
+          - minor
+          - major
+          - critical
+        message:
+          type: string
+        affected_servers:
+          type: array
+          items:
+            type: integer
+        resolved_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    IncidentUpdate:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        incident_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          nullable: true
+        message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    Group:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        server_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+    MaintenanceWindow:
+      type: object
+      properties:
+        id:
+          type: integer
+        server_id:
+          type: integer
+          nullable: true
+        group_id:
+          type: integer
+          nullable: true
+        title:
+          type: string
+        notes:
+          type: string
+          nullable: true
+        start_time:
+          type: string
+          format: date-time
+        end_time:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - active
+          - upcoming
+          - expired
+          description: Computed from current time vs. start/end.
+        server_name:
+          type: string
+          nullable: true
+        group_name:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    Webhook:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        alert_types:
+          description: Array of alert type strings to filter on, or null for all.
+          nullable: true
+          oneOf:
+          - type: array
+            items:
+              type: string
+          - type: 'null'
+        enabled:
+          type: boolean
+        last_triggered:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    Endpoint:
+      type: object
+      description: Custom read-only API endpoint exposing a subset of server metrics.
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        servers:
+          type: array
+          items:
+            type: integer
+          description: Server IDs to include in this endpoint.
+        metrics:
+          type: array
+          items:
+            type: string
+          description: Metric keys to expose.
+        api_key:
+          type: string
+          description: Dedicated bw_api_ key for unauthenticated reads from this endpoint.
+        created_at:
+          type: string
+          format: date-time
+    Dashboard:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        layout:
+          type: object
+          description: Free-form JSON layout definition.
+        key:
+          type: string
+          description: bw_tv_ key for unauthenticated TV/kiosk display access.
+        created_at:
+          type: string
+          format: date-time
+    Device:
+      type: object
+      description: Push notification device (Expo push token).
+      properties:
+        id:
+          type: integer
+        platform:
+          type: string
+          description: ios or android
+        enabled:
+          type: boolean
+          description: Global push on/off toggle for this device.
+        created_at:
+          type: string
+          format: date-time
+        last_seen:
+          type: string
+          format: date-time
+          nullable: true
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+          format: email
+        plan:
+          type: string
+          enum:
+          - hobby
+          - pro
+          - team
+          - scale
+        email_verified:
+          type: boolean
+        api_key:
+          type: string
+          nullable: true
+        preferences:
+          type: object
+          nullable: true
+        slack_webhook:
+          type: string
+          nullable: true
+        discord_webhook:
+          type: string
+          nullable: true
+        monthly_report:
+          type: boolean
+          nullable: true
+        last_report_sent:
+          type: string
+          format: date-time
+          nullable: true
+        alert_mode:
+          type: string
+          enum:
+          - immediate
+          - digest
+          nullable: true
+        bonus_servers:
+          type: integer
+          description: Extra server slots added on top of the plan limit.
+        two_factor_enabled:
+          type: boolean
+        digest_frequency:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Too many requests. Limit is 60 requests per minute per credential.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  parameters:
+    PathId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    PathUUID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+paths:
+  /auth/me:
+    get:
+      tags:
+      - Auth
+      summary: Get current user
+      description: Returns the authenticated user's profile and plan details.
+      responses:
+        '200':
+          description: Current user object.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /servers:
+    get:
+      tags:
+      - Servers
+      summary: List servers
+      description: Returns all servers for the authenticated user with latest metrics and 30-day uptime.
+      responses:
+        '200':
+          description: Server list with plan usage.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  servers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ServerListItem'
+                  plan:
+                    type: string
+                  serverLimit:
+                    type: integer
+                  basePlanLimit:
+                    type: integer
+                  bonusServers:
+                    type: integer
+                  activeCount:
+                    type: integer
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Servers
+      summary: Add a server
+      description: Creates a new server entry and returns the agent install key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - hostname
+              properties:
+                hostname:
+                  type: string
+                enabled_metrics:
+                  type: object
+                  description: Map of metric keys to booleans.
+      responses:
+        '201':
+          description: Server created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  server:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      hostname:
+                        type: string
+                      agent_key:
+                        type: string
+                        description: bw_agent_ key for the monitoring agent (shown once).
+                      enabled_metrics:
+                        type: object
+                      created_at:
+                        type: string
+                        format: date-time
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: hostname is required.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Server limit reached for the current plan.
+  /servers/compare:
+    get:
+      tags:
+      - Servers
+      summary: Compare a metric across multiple servers
+      parameters:
+      - name: metric
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - cpu
+          - memory
+          - disk
+          - load_1m
+          - network_in
+          - network_out
+      - name: server_ids
+        in: query
+        description: Comma-separated server IDs. Provide either this or group_id.
+        schema:
+          type: string
+          example: 1,2,3
+      - name: group_id
+        in: query
+        description: Group ID. Provide either this or server_ids.
+        schema:
+          type: integer
+      - name: hours
+        in: query
+        description: Lookback window in hours (default 24).
+        schema:
+          type: integer
+          default: 24
+      responses:
+        '200':
+          description: Per-server time series for the requested metric.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  metric:
+                    type: string
+                  hours:
+                    type: integer
+                  servers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CompareServerResult'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: Invalid metric or missing server_ids/group_id.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /servers/{id}:
+    get:
+      tags:
+      - Servers
+      summary: Get server details
+      description: Returns full server details including latest metrics, uptime history, and disk projection.
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Server detail.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  server:
+                    $ref: '#/components/schemas/ServerDetail'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - Servers
+      summary: Update server
+      description: Update display name, enabled metrics, or group assignment.
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                enabled_metrics:
+                  type: object
+                group_id:
+                  type: integer
+                  nullable: true
+                  description: Set to null to remove from a group.
+      responses:
+        '200':
+          description: Server updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: No updatable fields provided, or invalid group_id.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Servers
+      summary: Delete server
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Server deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /servers/{id}/history:
+    get:
+      tags:
+      - Servers
+      summary: Get server metric history
+      description: Returns downsampled time-series metrics (max 200 points, max 168-hour window).
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      - name: metric
+        in: query
+        description: Specific metric column to filter (informational; all columns always returned).
+        schema:
+          type: string
+      - name: hours
+        in: query
+        description: Lookback window in hours, capped at 168 (default 24).
+        schema:
+          type: integer
+          default: 24
+          maximum: 168
+      responses:
+        '200':
+          description: Metric history.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  history:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MetricHistoryPoint'
+                  hours:
+                    type: integer
+                  count:
+                    type: integer
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /servers/{id}/processes:
+    get:
+      tags:
+      - Processes
+      summary: List watched processes for a server
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Process watch list with plan limits.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  processes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Process'
+                  plan_limit:
+                    type: integer
+                    nullable: true
+                  current_count:
+                    type: integer
+                  plan:
+                    type: string
+                  server:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      hostname:
+                        type: string
+                      last_agent_version:
+                        type: string
+                        nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - Processes
+      summary: Add a process to watch
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - process_name
+              properties:
+                process_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  description: Exact process name (no whitespace or shell metacharacters).
+                enabled:
+                  type: integer
+                  default: 1
+                alert_on_down:
+                  type: integer
+                  default: 1
+                alert_on_restart:
+                  type: integer
+                  default: 0
+                alert_on_cpu:
+                  type: integer
+                  default: 0
+                alert_on_memory:
+                  type: integer
+                  default: 0
+                cpu_threshold_pct:
+                  type: number
+                  format: float
+                  default: 50
+                  minimum: 0.01
+                  maximum: 100
+                memory_threshold_pct:
+                  type: number
+                  format: float
+                  default: 25
+                  minimum: 0.01
+                  maximum: 100
+      responses:
+        '201':
+          description: Process watch entry created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  process:
+                    $ref: '#/components/schemas/Process'
+        '400':
+          description: Validation failed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Plan limit reached.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Process name already watched on this server.
+  /servers/{id}/processes/{procId}:
+    get:
+      tags:
+      - Processes
+      summary: Get process details and recent samples
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      - name: procId
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Process detail with samples.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  process:
+                    $ref: '#/components/schemas/Process'
+                  samples:
+                    type: array
+                    items:
+                      type: object
+                      description: Raw process_samples row.
+                  samples_total:
+                    type: integer
+                  recent_restarts:
+                    type: integer
+                    description: Number of detected restarts in the last 24 hours.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - Processes
+      summary: Update process watch configuration
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      - name: procId
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                process_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                enabled:
+                  type: integer
+                alert_on_down:
+                  type: integer
+                alert_on_restart:
+                  type: integer
+                alert_on_cpu:
+                  type: integer
+                alert_on_memory:
+                  type: integer
+                cpu_threshold_pct:
+                  type: number
+                  format: float
+                  minimum: 0.01
+                  maximum: 100
+                memory_threshold_pct:
+                  type: number
+                  format: float
+                  minimum: 0.01
+                  maximum: 100
+      responses:
+        '200':
+          description: Updated process.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  process:
+                    $ref: '#/components/schemas/Process'
+        '400':
+          description: Validation failed or no updatable fields.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Duplicate process name.
+    delete:
+      tags:
+      - Processes
+      summary: Remove a process from watch list
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      - name: procId
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Process removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /alerts:
+    get:
+      tags:
+      - Alerts
+      summary: List alert rules
+      responses:
+        '200':
+          description: Alert rules with usage summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Alert'
+                  usage:
+                    type: object
+                    properties:
+                      used:
+                        type: integer
+                      limit:
+                        type: integer
+                      plan:
+                        type: string
+                      canCreate:
+                        type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Alerts
+      summary: Create an alert rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - alert_type
+              properties:
+                server_id:
+                  type: integer
+                  nullable: true
+                  description: Target server. Omit or null for all servers.
+                alert_type:
+                  type: string
+                  enum:
+                  - server_offline
+                  - cpu_high
+                  - memory_high
+                  - disk_high
+                threshold:
+                  type: number
+                  description: Required for cpu_high, memory_high, disk_high (1-100).
+                  minimum: 1
+                  maximum: 100
+      responses:
+        '201':
+          description: Alert rule created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rule:
+                    $ref: '#/components/schemas/Alert'
+        '400':
+          description: Invalid alert_type or threshold.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Alert limit reached for the current plan.
+        '404':
+          description: Server not found.
+  /alerts/history:
+    get:
+      tags:
+      - Alerts
+      summary: Get alert history
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 50
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          default: 0
+      responses:
+        '200':
+          description: Paginated alert history.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  history:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AlertHistoryEntry'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /alerts/{id}:
+    patch:
+      tags:
+      - Alerts
+      summary: Update an alert rule
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                threshold:
+                  type: number
+                  minimum: 1
+                  maximum: 100
+      responses:
+        '200':
+          description: Updated rule.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rule:
+                    $ref: '#/components/schemas/Alert'
+        '400':
+          description: No updates provided or invalid threshold.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Alerts
+      summary: Delete an alert rule
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Rule deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /cron-checks:
+    get:
+      tags:
+      - Cron Checks
+      summary: List cron job monitors
+      responses:
+        '200':
+          description: Cron checks with plan limits.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CronCheck'
+                  plan_limit:
+                    type: integer
+                    nullable: true
+                  current_count:
+                    type: integer
+                  plan:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Cron Checks
+      summary: Create a cron job monitor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - interval_seconds
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                server_id:
+                  type: integer
+                  nullable: true
+                  description: Optional server to associate (for display only).
+                interval_seconds:
+                  type: integer
+                  minimum: 60
+                  maximum: 7776000
+                  description: Expected ping interval in seconds.
+                grace_seconds:
+                  type: integer
+                  minimum: 0
+                  default: 300
+                  description: Grace period before marking a missed ping. Max is floor(interval_seconds/2).
+                max_duration_seconds:
+                  type: integer
+                  nullable: true
+                  minimum: 1
+                  description: Max allowed run time before alerting as stuck. Must be less than interval_seconds.
+                alert_on_missed:
+                  type: integer
+                  default: 1
+                alert_on_fail:
+                  type: integer
+                  default: 1
+                alert_on_stuck:
+                  type: integer
+                  default: 1
+                alert_on_long:
+                  type: integer
+                  default: 0
+                  description: Requires max_duration_seconds to be set.
+      responses:
+        '201':
+          description: Cron check created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  check:
+                    $ref: '#/components/schemas/CronCheck'
+                  ping_urls:
+                    $ref: '#/components/schemas/CronPingUrls'
+        '400':
+          description: Validation failed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Plan limit reached.
+  /cron-checks/{id}:
+    get:
+      tags:
+      - Cron Checks
+      summary: Get cron check details and recent pings
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      - name: pings_offset
+        in: query
+        description: Pagination offset for the pings list (default 0).
+        schema:
+          type: integer
+          default: 0
+      responses:
+        '200':
+          description: Cron check with recent pings.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  check:
+                    $ref: '#/components/schemas/CronCheck'
+                  ping_urls:
+                    $ref: '#/components/schemas/CronPingUrls'
+                  pings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CronPing'
+                  pings_total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - Cron Checks
+      summary: Update a cron check
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                server_id:
+                  type: integer
+                  nullable: true
+                interval_seconds:
+                  type: integer
+                  minimum: 60
+                  maximum: 7776000
+                grace_seconds:
+                  type: integer
+                  minimum: 0
+                max_duration_seconds:
+                  type: integer
+                  nullable: true
+                enabled:
+                  type: integer
+                alert_on_missed:
+                  type: integer
+                alert_on_fail:
+                  type: integer
+                alert_on_stuck:
+                  type: integer
+                alert_on_long:
+                  type: integer
+      responses:
+        '200':
+          description: Updated cron check.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  check:
+                    $ref: '#/components/schemas/CronCheck'
+        '400':
+          description: Validation failed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Cron Checks
+      summary: Delete a cron check
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /uptime-checks:
+    get:
+      tags:
+      - Uptime Checks
+      summary: List uptime checks
+      responses:
+        '200':
+          description: Uptime checks with plan limits.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checks:
+                    type: array
+                    items:
+                      allOf:
+                      - $ref: '#/components/schemas/UptimeCheck'
+                      - type: object
+                        properties:
+                          probe_count:
+                            type: integer
+                          probe_servers:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ProbeServer'
+                  plan_limit:
+                    type: integer
+                    nullable: true
+                  current_count:
+                    type: integer
+                  plan:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Uptime Checks
+      summary: Create an uptime check
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - check_type
+              - target
+              - probe_server_ids
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                check_type:
+                  type: string
+                  enum:
+                  - http
+                  - tcp
+                  - tls_expiry
+                target:
+                  type: string
+                  description: URL for http; host:port for tcp and tls_expiry.
+                probe_server_ids:
+                  type: array
+                  items:
+                    type: integer
+                  minItems: 1
+                  maxItems: 100
+                  description: IDs of servers that will run the probe.
+                expected_status_codes:
+                  type: string
+                  nullable: true
+                  description: 'Comma-separated codes or ranges, e.g.: 200,201 or 200-299'
+                max_latency_ms:
+                  type: integer
+                  nullable: true
+                  minimum: 1
+                  maximum: 60000
+                body_contains:
+                  type: string
+                  nullable: true
+                  maxLength: 500
+                follow_redirects:
+                  type: integer
+                  default: 1
+                tls_warn_days_before_expiry:
+                  type: integer
+                  default: 14
+                  minimum: 1
+                  maximum: 365
+                timeout_seconds:
+                  type: integer
+                  default: 10
+                  minimum: 1
+                  maximum: 60
+                alert_on_down:
+                  type: integer
+                  default: 1
+                alert_on_recovery:
+                  type: integer
+                  default: 0
+                alert_on_cert_expiry:
+                  type: integer
+                  default: 1
+      responses:
+        '201':
+          description: Uptime check created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  check:
+                    $ref: '#/components/schemas/UptimeCheck'
+                  probe_server_ids:
+                    type: array
+                    items:
+                      type: integer
+        '400':
+          description: Validation failed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Plan limit reached.
+  /uptime-checks/{id}:
+    get:
+      tags:
+      - Uptime Checks
+      summary: Get uptime check details
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Check detail with probe results.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  check:
+                    $ref: '#/components/schemas/UptimeCheck'
+                  probe_servers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProbeServer'
+                  per_probe_latest:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProbeLatest'
+                  recent_results:
+                    type: array
+                    items:
+                      type: object
+                      description: Raw uptime_probe_results row with hostname.
+                  uptime_pct_24h:
+                    type: number
+                    nullable: true
+                    description: Uptime percentage over the last 24 hours (null if no data).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - Uptime Checks
+      summary: Update an uptime check
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                target:
+                  type: string
+                enabled:
+                  type: integer
+                timeout_seconds:
+                  type: integer
+                expected_status_codes:
+                  type: string
+                  nullable: true
+                max_latency_ms:
+                  type: integer
+                  nullable: true
+                body_contains:
+                  type: string
+                  nullable: true
+                follow_redirects:
+                  type: integer
+                tls_warn_days_before_expiry:
+                  type: integer
+                alert_on_down:
+                  type: integer
+                alert_on_recovery:
+                  type: integer
+                alert_on_cert_expiry:
+                  type: integer
+                probe_server_ids:
+                  type: array
+                  items:
+                    type: integer
+                  minItems: 1
+                  description: Replaces the full set of probe servers when provided.
+      responses:
+        '200':
+          description: Updated check.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  check:
+                    $ref: '#/components/schemas/UptimeCheck'
+        '400':
+          description: Validation failed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Uptime Checks
+      summary: Delete an uptime check
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /status-pages:
+    get:
+      tags:
+      - Status Pages
+      summary: List status pages
+      responses:
+        '200':
+          description: All status pages for the authenticated user.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_pages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatusPage'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Status Pages
+      summary: Create a status page
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - slug
+              - name
+              properties:
+                slug:
+                  type: string
+                  pattern: ^[a-z0-9-]+$
+                  description: Lowercase letters, numbers, and hyphens only.
+                name:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                logo_url:
+                  type: string
+                  nullable: true
+                servers:
+                  type: array
+                  items:
+                    type: integer
+                  description: Server IDs to display on this page.
+                theme:
+                  type: string
+                  default: dark
+      responses:
+        '201':
+          description: Status page created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_page:
+                    $ref: '#/components/schemas/StatusPage'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: Missing required fields, invalid slug format, or slug already taken.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Plan does not support status pages or limit reached.
+  /status-pages/{id}:
+    get:
+      tags:
+      - Status Pages
+      summary: Get a status page
+      parameters:
+      - $ref: '#/components/parameters/PathUUID'
+      responses:
+        '200':
+          description: Status page detail.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status_page:
+                    $ref: '#/components/schemas/StatusPage'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - Status Pages
+      summary: Update a status page
+      parameters:
+      - $ref: '#/components/parameters/PathUUID'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                logo_url:
+                  type: string
+                  nullable: true
+                servers:
+                  type: array
+                  items:
+                    type: integer
+                theme:
+                  type: string
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated status page.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  status_page:
+                    $ref: '#/components/schemas/StatusPage'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: No fields to update.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Status Pages
+      summary: Delete a status page
+      parameters:
+      - $ref: '#/components/parameters/PathUUID'
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /status-pages/{id}/incidents:
+    post:
+      tags:
+      - Status Pages
+      summary: Create an incident on a status page
+      parameters:
+      - $ref: '#/components/parameters/PathUUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - title
+              - message
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+                  enum:
+                  - investigating
+                  - identified
+                  - monitoring
+                  - resolved
+                  default: investigating
+                severity:
+                  type: string
+                  enum:
+                  - minor
+                  - major
+                  - critical
+                  default: minor
+                message:
+                  type: string
+                affected_servers:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        '201':
+          description: Incident created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  incident:
+                    $ref: '#/components/schemas/Incident'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: title or message missing.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /status-pages/incidents/{id}:
+    patch:
+      tags:
+      - Status Pages
+      summary: Update an incident
+      parameters:
+      - $ref: '#/components/parameters/PathUUID'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                status:
+                  type: string
+                  enum:
+                  - investigating
+                  - identified
+                  - monitoring
+                  - resolved
+                severity:
+                  type: string
+                  enum:
+                  - minor
+                  - major
+                  - critical
+      responses:
+        '200':
+          description: Incident updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: No fields to update.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /status-pages/incidents/{id}/updates:
+    post:
+      tags:
+      - Status Pages
+      summary: Add an update to an incident
+      parameters:
+      - $ref: '#/components/parameters/PathUUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - message
+              properties:
+                status:
+                  type: string
+                  nullable: true
+                  enum:
+                  - investigating
+                  - identified
+                  - monitoring
+                  - resolved
+                message:
+                  type: string
+      responses:
+        '201':
+          description: Incident update added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  update:
+                    $ref: '#/components/schemas/IncidentUpdate'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: message is required.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /groups:
+    get:
+      tags:
+      - Groups
+      summary: List server groups
+      responses:
+        '200':
+          description: All groups for the authenticated user.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groups:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Group'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Groups
+      summary: Create a server group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+      responses:
+        '201':
+          description: Group created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group:
+                    $ref: '#/components/schemas/Group'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: name is required.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /groups/{id}:
+    put:
+      tags:
+      - Groups
+      summary: Rename a group
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+      responses:
+        '200':
+          description: Group renamed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: name is required.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Groups
+      summary: Delete a group
+      description: Servers in the group become ungrouped (group_id set to null via ON DELETE SET NULL).
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Group deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /maintenance:
+    get:
+      tags:
+      - Maintenance
+      summary: List maintenance windows
+      description: Returns active, upcoming, and windows that ended within the last 24 hours.
+      responses:
+        '200':
+          description: Maintenance window list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  windows:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MaintenanceWindow'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Maintenance
+      summary: Create a maintenance window
+      description: Provide either server_id or group_id, not both.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - title
+              - start_time
+              - end_time
+              properties:
+                server_id:
+                  type: integer
+                  nullable: true
+                group_id:
+                  type: integer
+                  nullable: true
+                title:
+                  type: string
+                notes:
+                  type: string
+                  nullable: true
+                start_time:
+                  type: string
+                  format: date-time
+                end_time:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Maintenance window created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  window:
+                    $ref: '#/components/schemas/MaintenanceWindow'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: Validation failed (missing fields, invalid time range, or wrong server/group combination).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Server or group not found.
+  /maintenance/{id}:
+    put:
+      tags:
+      - Maintenance
+      summary: Update a maintenance window
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                notes:
+                  type: string
+                  nullable: true
+                start_time:
+                  type: string
+                  format: date-time
+                end_time:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Window updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: No fields to update or invalid time range.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Maintenance
+      summary: Delete a maintenance window
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Window deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /webhooks:
+    get:
+      tags:
+      - Webhooks
+      summary: List webhook endpoints
+      description: Headers (which may contain secrets) are never returned in the list.
+      responses:
+        '200':
+          description: Webhook list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhooks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Webhook'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Webhooks
+      summary: Create a webhook endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - url
+              properties:
+                name:
+                  type: string
+                url:
+                  type: string
+                  format: uri
+                headers:
+                  type: object
+                  description: Optional custom request headers (e.g., for auth). Not returned after creation.
+                  additionalProperties:
+                    type: string
+                alert_types:
+                  type: array
+                  items:
+                    type: string
+                  nullable: true
+                  description: Filter to specific alert types, or omit for all.
+                enabled:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Webhook created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/Webhook'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: name or url is required.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /webhooks/{id}:
+    put:
+      tags:
+      - Webhooks
+      summary: Update a webhook endpoint
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                url:
+                  type: string
+                  format: uri
+                headers:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  nullable: true
+                alert_types:
+                  type: array
+                  items:
+                    type: string
+                  nullable: true
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Webhook updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: No fields to update.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Webhooks
+      summary: Delete a webhook endpoint
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Webhook deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /webhooks/{id}/test:
+    post:
+      tags:
+      - Webhooks
+      summary: Send a test event to a webhook
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Test result (success or failure details).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  status_code:
+                    type: integer
+                    nullable: true
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /endpoints:
+    get:
+      tags:
+      - Endpoints
+      summary: List custom read-only API endpoints
+      responses:
+        '200':
+          description: Endpoint list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpoints:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Endpoint'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Endpoints
+      summary: Create a custom API endpoint
+      description: 'Generates a dedicated bw_api_ key scoped to the selected servers and metrics. The endpoint can be read without full API authentication.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - servers
+              - metrics
+              properties:
+                name:
+                  type: string
+                servers:
+                  type: array
+                  items:
+                    type: integer
+                  description: Server IDs to expose.
+                metrics:
+                  type: array
+                  items:
+                    type: string
+                  description: Metric keys to expose.
+      responses:
+        '201':
+          description: Endpoint created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpoint:
+                    $ref: '#/components/schemas/Endpoint'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: name, servers, or metrics missing.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Endpoint limit reached for the current plan.
+  /endpoints/{id}:
+    get:
+      tags:
+      - Endpoints
+      summary: Get a custom API endpoint configuration
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Endpoint detail.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpoint:
+                    $ref: '#/components/schemas/Endpoint'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Endpoints
+      summary: Delete a custom API endpoint
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Endpoint deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dashboards:
+    get:
+      tags:
+      - Dashboards
+      summary: List dashboards
+      responses:
+        '200':
+          description: Dashboard list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dashboards:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Dashboard'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Dashboards
+      summary: Create a dashboard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+                layout:
+                  type: object
+                  description: Free-form layout definition.
+      responses:
+        '201':
+          description: Dashboard created with a generated TV key.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dashboard:
+                    $ref: '#/components/schemas/Dashboard'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: name is required.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Dashboard limit reached for the current plan.
+  /dashboards/{id}:
+    get:
+      tags:
+      - Dashboards
+      summary: Get a dashboard
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Dashboard detail.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dashboard:
+                    $ref: '#/components/schemas/Dashboard'
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - Dashboards
+      summary: Update a dashboard name or layout
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                layout:
+                  type: object
+      responses:
+        '200':
+          description: Dashboard updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: layout or name required.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Dashboards
+      summary: Delete a dashboard
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Dashboard deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dashboards/{id}/regenerate-key:
+    post:
+      tags:
+      - Dashboards
+      summary: Regenerate the TV (kiosk) key for a dashboard
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: New TV key generated. The old key is immediately invalidated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key:
+                    type: string
+                    description: New bw_tv_ key.
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /reports/preview:
+    get:
+      tags:
+      - Reports
+      summary: Preview and email this month's report
+      description: Generates the current month's report and sends it to the authenticated user's email address.
+      responses:
+        '200':
+          description: Report generated and sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  email:
+                    type: string
+                    format: email
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: Could not generate report (e.g., no data).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /reports/send:
+    post:
+      tags:
+      - Reports
+      summary: Manually trigger a report email
+      description: Users can only trigger reports for themselves.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userId:
+                  type: integer
+                  description: Optional. Defaults to the authenticated user's ID.
+      responses:
+        '200':
+          description: Report sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  email:
+                    type: string
+                    format: email
+                  timestamp:
+                    type: string
+                    format: date-time
+        '400':
+          description: Report could not be generated.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Cannot send a report for another user.
+  /reports/preview-weekly:
+    get:
+      tags:
+      - Reports
+      summary: Send the weekly digest email
+      description: Triggers the weekly digest email to the authenticated user immediately.
+      responses:
+        '200':
+          description: Digest sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: User not found.
+  /devices:
+    get:
+      tags:
+      - Devices
+      summary: List push notification devices
+      responses:
+        '200':
+          description: Array of registered devices for the authenticated user.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Device'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags:
+      - Devices
+      summary: Register or refresh a push notification device
+      description: 'Idempotent upsert by Expo push token. Call this on app launch to keep the token fresh.
+
+        '
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - token
+              - platform
+              properties:
+                token:
+                  type: string
+                  description: Expo push token (ExponentPushToken[...]).
+                platform:
+                  type: string
+                  description: ios or android
+      responses:
+        '200':
+          description: Device registered or refreshed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: token and platform are required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /devices/{id}:
+    patch:
+      tags:
+      - Devices
+      summary: Toggle push notifications on/off for a device
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - enabled
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Device enabled state updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  enabled:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Device not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+      - Devices
+      summary: Unregister a push notification device
+      parameters:
+      - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Device unregistered.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Device not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+tags:
+- name: Auth
+  description: Authentication and user profile.
+- name: API Keys
+  description: Manage full-scope API keys.
+- name: Servers
+  description: Server registration, metrics, and history.
+- name: Processes
+  description: Per-server process monitoring.
+- name: Alerts
+  description: Alert rules and history.
+- name: Cron Checks
+  description: Cron job heartbeat monitoring.
+- name: Uptime Checks
+  description: HTTP, TCP, and TLS uptime probes run from your own servers.
+- name: Status Pages
+  description: Public status pages with incident management.
+- name: Groups
+  description: Server groups for organization and bulk operations.
+- name: Maintenance
+  description: Maintenance windows that suppress false alerts.
+- name: Webhooks
+  description: Outbound webhook endpoints for alert delivery.
+- name: Endpoints
+  description: Custom read-only API endpoints scoped to specific servers and metrics.
+- name: Dashboards
+  description: TV/kiosk dashboards with shareable keys.
+- name: Reports
+  description: Monthly and weekly digest reports.
+- name: Devices
+  description: Mobile push notification device registration.
